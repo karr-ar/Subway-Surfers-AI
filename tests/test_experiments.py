@@ -44,6 +44,23 @@ def test_mock_boundaries_and_invalid_action():
         env.step(-1)
 
 
+def test_mock_crash_pops_row_without_advancing():
+    class WallEnv(MockEnvironment):
+        def _generate_row(self):
+            return ["obstacle", "obstacle", "empty"]
+
+    env = WallEnv()
+    env.reset(0)
+    env.step(0)
+    env.step(0)  # first two rows are always empty
+    before = env.get_state()
+    state, reward, done = env.step(0)  # lane 1 hits an obstacle
+    assert done and state["done"]
+    assert len(state["visible_rows"]) == 4
+    assert state["visible_rows"] == before["visible_rows"][1:]
+    assert state["distance"] == before["distance"] and state["coins"] == before["coins"]
+
+
 def test_mock_reset_is_reproducible():
     a, b = MockEnvironment(), MockEnvironment()
     assert a.reset(42) == b.reset(42)

@@ -104,9 +104,11 @@ class Renderer:
             pygame.init()
         pygame.font.init()
         self.surface = surface or pygame.Surface((WIDTH, HEIGHT))
-        self.font = pygame.font.SysFont("dejavusans,arial", 18)
-        self.font_small = pygame.font.SysFont("dejavusans,arial", 14)
-        self.font_big = pygame.font.SysFont("dejavusans,arial", 40, bold=True)
+        # Built-in default font: identical on every OS, and avoids the
+        # SysFont font-scanning crash seen on Windows + Python 3.14.
+        self.font = pygame.font.Font(None, 24)
+        self.font_small = pygame.font.Font(None, 19)
+        self.font_big = pygame.font.Font(None, 56)
         self._scroll = 0.0  # for the moving lane dashes
 
     def open_window(self, title: str = "Subway Surfers-Lite AI") -> pygame.Surface:
@@ -121,14 +123,26 @@ class Renderer:
         """Draw one frame. Read-only with respect to `state`."""
         validate_state(state)
         info = info or {}
-        # Rows only slide if the episode advanced (a crash does not advance).
-        advanced = (prev_state is not None and not state["done"]
-                    and state["distance"] != prev_state["distance"])
+        # Rows slide whenever the environment popped the nearest row:
+        #  * normal step: row popped + new row appended, distance +1
+        #  * crash (game/environment.py): row popped, NOT replaced, distance
+        #    unchanged -> visible_rows shrinks from 5 to 4.
+        crashed_row = None
+        advanced = False
+        if prev_state is not None:
+            popped = len(state["visible_rows"]) < len(prev_state["visible_rows"])
+            advanced = state["distance"] != prev_state["distance"] or popped
+            if state["done"] and prev_state["visible_rows"]:
+                crashed_row = prev_state["visible_rows"][0] if popped else None
         row_progress = progress if advanced else 1.0
         prev_lane = prev_state["lane"] if prev_state is not None else state["lane"]
 
         self._draw_road(row_progress)
         self._draw_rows(state["visible_rows"], row_progress)
+        if crashed_row is not None:
+            # The row the player hit: slide it onto the player so the game-over
+            # screen shows what caused the crash.
+            self._draw_rows([crashed_row], row_progress, start_index=-1)
         lane_pos = interpolated_lane(prev_lane, state["lane"], progress)
         self._draw_player(lane_pos, state["done"])
         self._draw_hud(state, agent_label, info)
@@ -150,8 +164,8 @@ class Renderer:
             for y in range(HUD_HEIGHT - 40 + offset, HEIGHT, 40):
                 pygame.draw.line(s, COLORS["lane_line"], (x, y), (x, y + 18), 2)
 
-    def _draw_rows(self, rows, progress):
-        for i, row in enumerate(rows):
+    def _draw_rows(self, rows, progress, start_index=0):
+        for i, row in enumerate(rows, start=start_index):
             y = row_center_y(i, progress)
             if y < HUD_HEIGHT - 40:
                 continue

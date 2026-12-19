@@ -21,9 +21,17 @@ SAMPLE_STATES = [
      _state(2, [[C, C, C], [O, E, E], [E, O, E], [E, E, O], [E, E, E]], distance=60, coins=9, speed=1.6)),
     ("Fewer than 5 rows visible (edge case)",
      _state(1, [[E, O, E], [C, E, C]], distance=3, coins=0)),
+    # After a crash the environment pops the row that was hit (5 -> 4 rows).
     ("Game over after crash",
-     _state(1, [[E, O, E], [E, E, E], [O, E, O], [E, C, E], [E, E, E]],
+     _state(1, [[E, E, E], [O, E, O], [E, C, E], [E, E, E]],
             distance=42, coins=7, speed=1.42, done=True)),
+]
+
+# The step that produced the game-over sample: player in lane 1 hits row 0.
+CRASH_SEQUENCE = [
+    _state(1, [[E, O, E], [E, E, E], [O, E, O], [E, C, E], [E, E, E]],
+           distance=42, coins=7, speed=1.42),
+    SAMPLE_STATES[-1][1],
 ]
 
 # A short scripted sequence demonstrating a lane change LEFT then RIGHT.

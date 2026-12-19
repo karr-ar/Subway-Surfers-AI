@@ -12,7 +12,7 @@ observable state; it never changes game state or chooses moves.
 ## Run it
 
 ```bash
-python -m visualization.demo --samples                     # browse sample states (←/→, L = lane-change clip)
+python -m visualization.demo --samples                     # browse sample states (←/→, L = lane change, C = crash)
 python -m visualization.demo --agent reactive --seed 3     # watch the reactive agent
 python -m visualization.demo --agent lookahead --depth 4   # watch lookahead at depth 4
 python -m visualization.demo --mock                        # force mock env/agents
@@ -27,7 +27,9 @@ One `env.step()` = one row. Between two states the renderer animates `progress` 
 rows slide down one slot and the player glides to the new lane (lane change finishes
 in the first half). `state["speed"]` shortens the animation (`frames_for_step`), so a
 faster game *looks* faster without changing how many rows one action advances.
-A crash state does not scroll (the environment does not advance rows on collision).
+On a crash the environment pops the row that was hit without adding a new one (5 → 4 rows) and
+distance stays the same. The renderer slides the remaining rows down and draws the popped row
+onto the player, so the game-over screen shows the obstacle that caused the crash.
 
 The HUD shows distance, coins, speed, agent name, decision time, evaluated-state
 count (if the agent exposes `last_evaluated_states`) and the seed.

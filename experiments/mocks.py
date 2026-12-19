@@ -10,6 +10,8 @@ other modules are being built"). They follow the Issue #1 contract exactly:
 * actions LEFT=-1, STAY=0, RIGHT=1; illegal actions raise ValueError
 * step order: move at most one lane -> nearest row reaches player ->
   collision/collection -> distance (only if survived) and rows advance
+* on a crash the nearest row is popped without a replacement (4 rows left)
+  and distance does not change
 
 The real implementations are game/environment.py (Asfandyar) and
 agents/*.py (Karrar). Nothing in this file is imported by them.
@@ -78,6 +80,9 @@ class MockEnvironment:
         cell = arriving[s["lane"]]
 
         if cell == OBSTACLE:
+            # Matches game/environment.py (confirmed by Asfandyar): the current
+            # row is popped and not replaced (5 -> 4 rows); distance unchanged.
+            s["visible_rows"] = s["visible_rows"][1:]
             s["done"] = True
             return self.get_state(), REWARD_CRASH, True
 

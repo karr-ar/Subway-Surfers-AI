@@ -1,6 +1,6 @@
 """Demonstration entry point for the renderer.
 
-    python -m visualization.demo --samples              # browse hand-made states
+    python -m visualization.demo --samples              # browse states (L lane change, C crash)
     python -m visualization.demo --agent reactive       # watch an agent play
     python -m visualization.demo --agent lookahead --depth 4 --seed 7
     python -m visualization.demo --mock ...             # force mock env/agents
@@ -16,16 +16,16 @@ import argparse
 import pygame
 
 from visualization.renderer import Renderer
-from visualization.sample_states import LANE_CHANGE_SEQUENCE, SAMPLE_STATES
+from visualization.sample_states import CRASH_SEQUENCE, LANE_CHANGE_SEQUENCE, SAMPLE_STATES
 
 
 def browse_samples():
-    """LEFT/RIGHT to flip through sample states; L plays the lane-change clip."""
+    """LEFT/RIGHT flip through sample states; L plays a lane change, C plays a crash."""
     r = Renderer()
     r.open_window("Renderer sample states")
     clock = pygame.time.Clock()
     idx, clip_frame = 0, None
-    seq = LANE_CHANGE_SEQUENCE
+    seq, clip_name = LANE_CHANGE_SEQUENCE, "lane-change clip"
     while True:
         for e in pygame.event.get():
             if e.type == pygame.QUIT or (e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE):
@@ -37,14 +37,16 @@ def browse_samples():
                 elif e.key == pygame.K_LEFT:
                     idx, clip_frame = (idx - 1) % len(SAMPLE_STATES), None
                 elif e.key == pygame.K_l:
-                    clip_frame = 0
+                    seq, clip_name, clip_frame = LANE_CHANGE_SEQUENCE, "lane-change clip", 0
+                elif e.key == pygame.K_c:
+                    seq, clip_name, clip_frame = CRASH_SEQUENCE, "crash clip", 0
         if clip_frame is not None:
             step, sub = divmod(clip_frame, 30)
             if step + 1 < len(seq):
-                r.draw(seq[step + 1], seq[step], sub / 30, agent_label="lane-change clip")
+                r.draw(seq[step + 1], seq[step], sub / 30, agent_label=clip_name)
                 clip_frame += 1
             else:
-                r.draw(seq[-1], agent_label="lane-change clip")
+                r.draw(seq[-1], seq[-2], 1.0, agent_label=clip_name)
         else:
             caption, state = SAMPLE_STATES[idx]
             r.draw(state, agent_label=f"sample {idx + 1}/{len(SAMPLE_STATES)}: {caption}")

@@ -118,13 +118,35 @@ def test_game_over_screen_differs_and_dims(renderer):
     assert r > g and r > b  # player shown in red (crashed)
 
 
-def test_crash_state_does_not_scroll_rows(renderer):
-    prev = make_state(rows=[[E, O, E]] + [[E, E, E]] * 4, distance=7)
-    crashed = {**prev, "done": True}
-    a = renderer.draw(crashed, prev, progress=0.3).copy()
-    b = renderer.draw(crashed, prev, progress=1.0)
-    y = R.row_center_y(0)
-    assert px(a, R.lane_center_x(1), y) == px(b, R.lane_center_x(1), y)
+# Crash behaviour of game/environment.py (confirmed by Asfandyar): the row that
+# was hit is popped and not replaced (5 -> 4 rows) and distance does not change.
+
+def _crash_pair():
+    prev = make_state(rows=[[E, O, E], [O, E, E], [E, E, E], [E, E, E], [E, E, E]], distance=7)
+    crashed = make_state(rows=[[O, E, E], [E, E, E], [E, E, E], [E, E, E]], distance=7, done=True)
+    return prev, crashed
+
+
+def test_four_row_crash_state_renders_alone(renderer):
+    _, crashed = _crash_pair()
+    renderer.draw(crashed)
+
+
+def test_crash_shows_the_obstacle_that_was_hit(renderer):
+    prev, crashed = _crash_pair()
+    baseline = renderer.draw(crashed).copy()             # no prev: popped row unknown
+    shown = renderer.draw(crashed, prev, progress=1.0)   # popped row drawn on the player
+    probe = (R.lane_center_x(1) + 40, R.PLAYER_Y)        # beside the player, inside the obstacle
+    assert px(shown, *probe) != px(baseline, *probe)
+
+
+def test_rows_slide_down_after_crash_pop(renderer):
+    prev, crashed = _crash_pair()
+    probe = (R.lane_center_x(0), R.row_center_y(0))
+    start = renderer.draw(crashed, prev, progress=0.0).copy()
+    end = renderer.draw(crashed, prev, progress=1.0)
+    # The lane-0 obstacle (old row 1, new row 0) moves into the row-0 slot.
+    assert px(start, *probe) != px(end, *probe)
 
 
 def test_draw_does_not_modify_state(renderer):
