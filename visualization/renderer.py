@@ -1,0 +1,291 @@
+"""Pygame 2D renderer for Subway Surfers-Lite.
+
+This module only DRAWS. It never changes game state and never decides moves:
+it receives the observable state dict from Issue #1 and paints it.
+
+    state = {"lane": 0..2, "visible_rows": list[list[str]] (nearest first),
+             "distance": int, "coins": int, "speed": float, "done": bool}
+
+Smooth animation: the environment is step-based (one action = one row).
+Between two logical states the renderer interpolates with `progress`
+(0.0 -> 1.0): rows slide down one slot and the player glides between lanes.
+`speed` from the state shortens each step's animation, so a faster game
+looks faster without changing how many rows a step advances.
+"""
+
+from __future__ import annotations
+
+import time
+
+import pygame
+
+# ---------------------------------------------------------------------------
+# Layout constants (pure numbers, testable without opening a window)
+# ---------------------------------------------------------------------------
+WIDTH, HEIGHT = 480, 720
+NUM_LANES = 3
+LANE_WIDTH = 120
+ROAD_LEFT = (WIDTH - NUM_LANES * LANE_WIDTH) // 2  # 60
+PLAYER_Y = 630           # centre of the player sprite
+ROW_GAP = 105            # vertical distance between consecutive rows
+HUD_HEIGHT = 70
+
+BASE_FRAMES_PER_STEP = 18  # animation frames for one step at speed 1.0
+
+COLORS = {
+    "bg": (24, 26, 38),
+    "road": (52, 56, 72),
+    "lane_line": (210, 210, 220),
+    "rail": (88, 92, 110),
+    "player": (64, 196, 255),
+    "player_dead": (230, 70, 70),
+    "obstacle": (220, 72, 60),
+    "obstacle_edge": (255, 160, 120),
+    "coin": (255, 205, 40),
+    "coin_edge": (190, 140, 0),
+    "hud_bg": (14, 15, 22),
+    "text": (240, 240, 245),
+    "muted": (150, 155, 175),
+    "overlay": (0, 0, 0, 170),
+}
+
+
+def lane_center_x(lane: float) -> int:
+    """X pixel of the centre of `lane` (float lanes are used mid-animation)."""
+    return int(round(ROAD_LEFT + LANE_WIDTH * lane + LANE_WIDTH / 2))
+
+
+def row_center_y(index: int, progress: float = 1.0) -> int:
+    """Y pixel of visible row `index`.
+
+    At progress=1.0 row 0 sits one ROW_GAP above the player. At progress=0.0
+    each row is drawn one slot higher (where it was before the last step),
+    so animating progress 0 -> 1 makes the rows slide toward the player.
+    """
+    return int(round(PLAYER_Y - (index + 1) * ROW_GAP - (1.0 - progress) * ROW_GAP))
+
+
+def interpolated_lane(prev_lane: int, lane: int, progress: float) -> float:
+    """Lane position mid-move; lane changes finish in the first half of a step."""
+    t = max(0.0, min(1.0, progress * 2.0))
+    return prev_lane + (lane - prev_lane) * t
+
+
+def frames_for_step(speed: float, base: int = BASE_FRAMES_PER_STEP) -> int:
+    """Animation length for one step; higher speed -> fewer frames."""
+    return max(3, int(round(base / max(speed, 0.1))))
+
+
+def validate_state(state: dict) -> None:
+    """Raise ValueError if `state` does not follow the Issue #1 contract."""
+    required = {"lane": int, "visible_rows": list, "distance": int,
+                "coins": int, "speed": (int, float), "done": bool}
+    for key, typ in required.items():
+        if key not in state:
+            raise ValueError(f"state is missing '{key}'")
+        if not isinstance(state[key], typ):
+            raise ValueError(f"state['{key}'] has wrong type {type(state[key]).__name__}")
+    if not 0 <= state["lane"] < NUM_LANES:
+        raise ValueError(f"lane {state['lane']} out of range")
+    for row in state["visible_rows"]:
+        if len(row) != NUM_LANES or any(c not in ("empty", "coin", "obstacle") for c in row):
+            raise ValueError(f"bad row {row!r}")
+
+
+class Renderer:
+    """Draws observable game states onto a pygame Surface.
+
+    Pass `surface` to draw off-screen (used by tests); otherwise call
+    `open_window()` to get a real window.
+    """
+
+    def __init__(self, surface: pygame.Surface | None = None):
+        if not pygame.get_init():
+            pygame.init()
+        pygame.font.init()
+        self.surface = surface or pygame.Surface((WIDTH, HEIGHT))
+        self.font = pygame.font.SysFont("dejavusans,arial", 18)
+        self.font_small = pygame.font.SysFont("dejavusans,arial", 14)
+        self.font_big = pygame.font.SysFont("dejavusans,arial", 40, bold=True)
+        self._scroll = 0.0  # for the moving lane dashes
+
+    def open_window(self, title: str = "Subway Surfers-Lite AI") -> pygame.Surface:
+        self.surface = pygame.display.set_mode((WIDTH, HEIGHT))
+        pygame.display.set_caption(title)
+        return self.surface
+
+    # ----- public API -----------------------------------------------------
+    def draw(self, state: dict, prev_state: dict | None = None,
+             progress: float = 1.0, agent_label: str = "",
+             info: dict | None = None) -> pygame.Surface:
+        """Draw one frame. Read-only with respect to `state`."""
+        validate_state(state)
+        info = info or {}
+        # Rows only slide if the episode advanced (a crash does not advance).
+        advanced = (prev_state is not None and not state["done"]
+                    and state["distance"] != prev_state["distance"])
+        row_progress = progress if advanced else 1.0
+        prev_lane = prev_state["lane"] if prev_state is not None else state["lane"]
+
+        self._draw_road(row_progress)
+        self._draw_rows(state["visible_rows"], row_progress)
+        lane_pos = interpolated_lane(prev_lane, state["lane"], progress)
+        self._draw_player(lane_pos, state["done"])
+        self._draw_hud(state, agent_label, info)
+        if state["done"]:
+            self._draw_game_over(state)
+        return self.surface
+
+    # ----- drawing helpers -----------------------------------------------
+    def _draw_road(self, progress):
+        s = self.surface
+        s.fill(COLORS["bg"])
+        road = pygame.Rect(ROAD_LEFT, HUD_HEIGHT, NUM_LANES * LANE_WIDTH, HEIGHT - HUD_HEIGHT)
+        pygame.draw.rect(s, COLORS["road"], road)
+        pygame.draw.line(s, COLORS["rail"], (ROAD_LEFT, HUD_HEIGHT), (ROAD_LEFT, HEIGHT), 4)
+        pygame.draw.line(s, COLORS["rail"], (road.right, HUD_HEIGHT), (road.right, HEIGHT), 4)
+        offset = int(progress * ROW_GAP) % 40
+        for k in range(1, NUM_LANES):
+            x = ROAD_LEFT + k * LANE_WIDTH
+            for y in range(HUD_HEIGHT - 40 + offset, HEIGHT, 40):
+                pygame.draw.line(s, COLORS["lane_line"], (x, y), (x, y + 18), 2)
+
+    def _draw_rows(self, rows, progress):
+        for i, row in enumerate(rows):
+            y = row_center_y(i, progress)
+            if y < HUD_HEIGHT - 40:
+                continue
+            for lane, cell in enumerate(row):
+                x = lane_center_x(lane)
+                if cell == "obstacle":
+                    rect = pygame.Rect(0, 0, LANE_WIDTH - 24, 46)
+                    rect.center = (x, y)
+                    pygame.draw.rect(self.surface, COLORS["obstacle"], rect, border_radius=6)
+                    pygame.draw.rect(self.surface, COLORS["obstacle_edge"], rect, 3, border_radius=6)
+                elif cell == "coin":
+                    pygame.draw.circle(self.surface, COLORS["coin"], (x, y), 15)
+                    pygame.draw.circle(self.surface, COLORS["coin_edge"], (x, y), 15, 3)
+
+    def _draw_player(self, lane_pos, dead):
+        x = lane_center_x(lane_pos)
+        color = COLORS["player_dead"] if dead else COLORS["player"]
+        body = pygame.Rect(0, 0, 44, 56)
+        body.center = (x, PLAYER_Y)
+        pygame.draw.rect(self.surface, color, body, border_radius=12)
+        pygame.draw.circle(self.surface, (255, 255, 255), (x - 9, PLAYER_Y - 12), 5)
+        pygame.draw.circle(self.surface, (255, 255, 255), (x + 9, PLAYER_Y - 12), 5)
+
+    def _draw_hud(self, state, agent_label, info):
+        s = self.surface
+        pygame.draw.rect(s, COLORS["hud_bg"], pygame.Rect(0, 0, WIDTH, HUD_HEIGHT))
+        line1 = f"Distance {state['distance']}   Coins {state['coins']}   Speed {state['speed']:.2f}"
+        s.blit(self.font.render(line1, True, COLORS["text"]), (12, 10))
+        parts = [f"Agent: {agent_label or '-'}"]
+        if "decision_ms" in info:
+            parts.append(f"decide {info['decision_ms']:.2f} ms")
+        if info.get("evaluated_states") is not None:
+            parts.append(f"states {info['evaluated_states']}")
+        if "seed" in info:
+            parts.append(f"seed {info['seed']}")
+        s.blit(self.font_small.render("   ".join(parts), True, COLORS["muted"]), (12, 40))
+
+    def _draw_game_over(self, state):
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill(COLORS["overlay"])
+        self.surface.blit(overlay, (0, 0))
+        title = self.font_big.render("GAME OVER", True, COLORS["player_dead"])
+        self.surface.blit(title, title.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 40)))
+        sub = self.font.render(f"Distance {state['distance']}  |  Coins {state['coins']}",
+                               True, COLORS["text"])
+        self.surface.blit(sub, sub.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 10)))
+        hint = self.font_small.render("R restart   N new seed   1/2 switch agent   Esc quit",
+                                      True, COLORS["muted"])
+        self.surface.blit(hint, hint.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 45)))
+
+
+# ---------------------------------------------------------------------------
+# Interactive loop: plays an agent in an environment and animates each step.
+# Takes ready-made objects, so it does not care whether they are real or mock.
+# ---------------------------------------------------------------------------
+
+def play(env_factory, agent_factories: dict, start_agent: str, seed: int = 0,
+         fps: int = 60, max_steps: int | None = None) -> None:
+    """Open a window and watch agents play.
+
+    env_factory()            -> new environment following the Issue #1 contract
+    agent_factories[name]()  -> new agent with choose_action(state)
+
+    Keys: 1/2/3.. switch agent (restarts same seed), R restart, N new seed,
+    SPACE pause, UP/DOWN animation speed, ESC quit.
+    """
+    renderer = Renderer()
+    renderer.open_window()
+    clock = pygame.time.Clock()
+    names = list(agent_factories)
+    current = start_agent if start_agent in agent_factories else names[0]
+    anim_mult = 1.0
+
+    def new_episode(name, s):
+        env = env_factory()
+        state = env.reset(s)
+        return env, agent_factories[name](), state
+
+    env, agent, state = new_episode(current, seed)
+    prev, frame, total_frames, info, paused = None, 0, 1, {"seed": seed}, False
+    steps = 0
+
+    running = True
+    while running:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    running = False
+                elif event.key == pygame.K_SPACE:
+                    paused = not paused
+                elif event.key in (pygame.K_r, pygame.K_n) or pygame.K_1 <= event.key <= pygame.K_9:
+                    if event.key == pygame.K_n:
+                        seed += 1
+                    elif event.key != pygame.K_r:
+                        idx = event.key - pygame.K_1
+                        if idx < len(names):
+                            current = names[idx]
+                    env, agent, state = new_episode(current, seed)
+                    prev, frame, total_frames, info, steps = None, 0, 1, {"seed": seed}, 0
+                elif event.key == pygame.K_UP:
+                    anim_mult = min(8.0, anim_mult * 1.5)
+                elif event.key == pygame.K_DOWN:
+                    anim_mult = max(0.25, anim_mult / 1.5)
+
+        if not paused and not state["done"] and frame >= total_frames:
+            if max_steps is not None and steps >= max_steps:
+                state = dict(state, done=True)
+            else:
+                observed = env.get_state()
+                t0 = time.perf_counter()
+                action = agent.choose_action(observed)
+                dt = (time.perf_counter() - t0) * 1000
+                prev = state
+                state, _reward, _done = env.step(action)
+                steps += 1
+                info = {"seed": seed, "decision_ms": dt,
+                        "evaluated_states": _evaluated_states(agent)}
+                frame = 0
+                total_frames = max(1, int(frames_for_step(state["speed"]) / anim_mult))
+
+        if not paused and frame < total_frames:
+            frame += 1
+        progress = min(1.0, frame / total_frames) if prev is not None else 1.0
+        renderer.draw(state, prev, progress, agent_label=current, info=info)
+        pygame.display.flip()
+        clock.tick(fps)
+
+    pygame.quit()
+
+
+def _evaluated_states(agent):
+    for attr in ("last_evaluated_states", "evaluated_states", "nodes_evaluated", "nodes_expanded"):
+        if hasattr(agent, attr):
+            return getattr(agent, attr)
+    return None
