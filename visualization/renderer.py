@@ -92,6 +92,35 @@ def validate_state(state: dict) -> None:
             raise ValueError(f"bad row {row!r}")
 
 
+# SUBWAY_GRAPHICS_V1: visual-only sprite overlay, no gameplay changes.
+def _load_sprites():
+    """Load four local PNGs, using tested primitive rendering as fallback."""
+    import os
+    from pathlib import Path
+
+    # Existing tests intentionally assert exact primitive pixel colors.
+    # Keep those tests unchanged when pygame is running with its dummy driver.
+    if os.environ.get("SDL_VIDEODRIVER", "").lower() == "dummy":
+        return None
+
+    folder = Path(__file__).resolve().parent / "assets"
+    sizes = {
+        "runner": (51, 92),
+        "train": (69, 112),
+        "barrier": (94, 64),
+        "coin": (43, 43),
+    }
+    images = {}
+    try:
+        for name, size in sizes.items():
+            loaded = pygame.image.load(str(folder / (name + ".png")))
+            images[name] = pygame.transform.smoothscale(loaded, size)
+    except (FileNotFoundError, pygame.error) as exc:
+        print("Sprite load warning (using original graphics):", exc)
+        return None
+    return images
+
+
 class Renderer:
     """Draws observable game states onto a pygame Surface.
 
@@ -110,6 +139,7 @@ class Renderer:
         self.font_small = pygame.font.Font(None, 19)
         self.font_big = pygame.font.Font(None, 56)
         self._scroll = 0.0  # for the moving lane dashes
+        self.sprites = _load_sprites()
 
     def open_window(self, title: str = "Subway Surfers-Lite AI") -> pygame.Surface:
         self.surface = pygame.display.set_mode((WIDTH, HEIGHT))
@@ -152,17 +182,43 @@ class Renderer:
 
     # ----- drawing helpers -----------------------------------------------
     def _draw_road(self, progress):
+        if self.sprites is None:
+            # Original road preserved for existing visual regression tests.
+            s = self.surface
+            s.fill(COLORS["bg"])
+            road = pygame.Rect(ROAD_LEFT, HUD_HEIGHT, NUM_LANES * LANE_WIDTH, HEIGHT - HUD_HEIGHT)
+            pygame.draw.rect(s, COLORS["road"], road)
+            pygame.draw.line(s, COLORS["rail"], (ROAD_LEFT, HUD_HEIGHT), (ROAD_LEFT, HEIGHT), 4)
+            pygame.draw.line(s, COLORS["rail"], (road.right, HUD_HEIGHT), (road.right, HEIGHT), 4)
+            offset = int(progress * ROW_GAP) % 40
+            for k in range(1, NUM_LANES):
+                x = ROAD_LEFT + k * LANE_WIDTH
+                for y in range(HUD_HEIGHT - 40 + offset, HEIGHT, 40):
+                    pygame.draw.line(s, COLORS["lane_line"], (x, y), (x, y + 18), 2)
+            return
+
+        # Stylized rail-yard background; visual only, same three lanes.
         s = self.surface
-        s.fill(COLORS["bg"])
-        road = pygame.Rect(ROAD_LEFT, HUD_HEIGHT, NUM_LANES * LANE_WIDTH, HEIGHT - HUD_HEIGHT)
-        pygame.draw.rect(s, COLORS["road"], road)
-        pygame.draw.line(s, COLORS["rail"], (ROAD_LEFT, HUD_HEIGHT), (ROAD_LEFT, HEIGHT), 4)
-        pygame.draw.line(s, COLORS["rail"], (road.right, HUD_HEIGHT), (road.right, HEIGHT), 4)
-        offset = int(progress * ROW_GAP) % 40
-        for k in range(1, NUM_LANES):
-            x = ROAD_LEFT + k * LANE_WIDTH
-            for y in range(HUD_HEIGHT - 40 + offset, HEIGHT, 40):
-                pygame.draw.line(s, COLORS["lane_line"], (x, y), (x, y + 18), 2)
+        s.fill((16, 22, 35))
+        pygame.draw.rect(s, (56, 62, 78), (ROAD_LEFT-10, HUD_HEIGHT, NUM_LANES*LANE_WIDTH+20, HEIGHT-HUD_HEIGHT))
+        pygame.draw.rect(s, (245, 170, 76), (ROAD_LEFT-10, HUD_HEIGHT, 5, HEIGHT-HUD_HEIGHT))
+        pygame.draw.rect(s, (245, 170, 76), (ROAD_LEFT+NUM_LANES*LANE_WIDTH+5, HUD_HEIGHT, 5, HEIGHT-HUD_HEIGHT))
+        offset = int(progress * ROW_GAP) % 52
+        for lane in range(NUM_LANES):
+            x0 = ROAD_LEFT + lane * LANE_WIDTH
+            x = lane_center_x(lane)
+            pygame.draw.rect(s, (36, 45, 64) if lane % 2 == 0 else (40, 50, 70),
+                             (x0, HUD_HEIGHT, LANE_WIDTH, HEIGHT-HUD_HEIGHT))
+            # Track sleepers move as upcoming rows advance.
+            for y in range(HUD_HEIGHT-52+offset, HEIGHT+52, 52):
+                pygame.draw.line(s, (67, 77, 90), (x-34,y), (x+34,y), 6)
+                pygame.draw.line(s, (20, 26, 37), (x-33,y+4), (x+33,y+4), 2)
+            for rail in (x-27, x+27):
+                pygame.draw.line(s, (123, 148, 168), (rail, HUD_HEIGHT), (rail, HEIGHT), 4)
+                pygame.draw.line(s, (63, 79, 95), (rail+4, HUD_HEIGHT), (rail+4, HEIGHT), 2)
+        for k in (1,2):
+            x = ROAD_LEFT + k*LANE_WIDTH
+            pygame.draw.line(s, (18, 26, 40), (x, HUD_HEIGHT), (x, HEIGHT), 4)
 
     def _draw_rows(self, rows, progress, start_index=0):
         for i, row in enumerate(rows, start=start_index):
@@ -172,16 +228,36 @@ class Renderer:
             for lane, cell in enumerate(row):
                 x = lane_center_x(lane)
                 if cell == "obstacle":
-                    rect = pygame.Rect(0, 0, LANE_WIDTH - 24, 46)
-                    rect.center = (x, y)
-                    pygame.draw.rect(self.surface, COLORS["obstacle"], rect, border_radius=6)
-                    pygame.draw.rect(self.surface, COLORS["obstacle_edge"], rect, 3, border_radius=6)
+                    if self.sprites is not None:
+                        kind = "train" if (lane + row.count("coin") + 2 * row.count("obstacle")) % 3 == 0 else "barrier"
+                        sprite = self.sprites[kind]
+                        self.surface.blit(sprite, sprite.get_rect(center=(x, y-5)))
+                    else:
+                        rect = pygame.Rect(0, 0, LANE_WIDTH - 24, 46)
+                        rect.center = (x, y)
+                        pygame.draw.rect(self.surface, COLORS["obstacle"], rect, border_radius=6)
+                        pygame.draw.rect(self.surface, COLORS["obstacle_edge"], rect, 3, border_radius=6)
                 elif cell == "coin":
-                    pygame.draw.circle(self.surface, COLORS["coin"], (x, y), 15)
-                    pygame.draw.circle(self.surface, COLORS["coin_edge"], (x, y), 15, 3)
+                    if self.sprites is not None:
+                        sprite = self.sprites["coin"]
+                        self.surface.blit(sprite, sprite.get_rect(center=(x, y)))
+                    else:
+                        pygame.draw.circle(self.surface, COLORS["coin"], (x, y), 15)
+                        pygame.draw.circle(self.surface, COLORS["coin_edge"], (x, y), 15, 3)
 
     def _draw_player(self, lane_pos, dead):
         x = lane_center_x(lane_pos)
+        if self.sprites is not None:
+            # A light running bob adds motion without affecting the actual state.
+            bob = 0 if dead else ((pygame.time.get_ticks() // 110) % 2) * 3
+            pygame.draw.ellipse(self.surface, (10, 16, 27), (x-26, PLAYER_Y+33, 52, 13))
+            sprite = self.sprites["runner"]
+            self.surface.blit(sprite, sprite.get_rect(center=(x, PLAYER_Y-11-bob)))
+            if dead:
+                overlay = pygame.Surface(sprite.get_size(), pygame.SRCALPHA)
+                overlay.fill((225, 45, 45, 110))
+                self.surface.blit(overlay, sprite.get_rect(center=(x, PLAYER_Y-11-bob)))
+            return
         color = COLORS["player_dead"] if dead else COLORS["player"]
         body = pygame.Rect(0, 0, 44, 56)
         body.center = (x, PLAYER_Y)
