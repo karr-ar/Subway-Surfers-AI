@@ -3,68 +3,116 @@
 **CS272 — Artificial Intelligence | Fall 2026**  
 **NUST — School of Electrical Engineering and Computer Science**
 
-## Project Overview
+## Overview
 
-This project is a simplified Subway Surfers-style game developed in Python.
+A simplified three-lane endless runner in Python for comparing a **reactive baseline agent** with a **depth-limited lookahead agent**. The environment handles movement, coin collection and collisions; the AI selects lane changes; and a separate Pygame renderer animates the game. A headless benchmarking system produces reproducible comparisons and plots.
 
-The goal is to build an AI agent that avoids obstacles, collects coins, and survives for as long as possible.
+**This is not the full commercial Subway Surfers game.** For this AI project, the only actions are LEFT, STAY and RIGHT; jumping and sliding are not implemented.
 
-We will compare a simple rule-based agent with a smarter agent that plans its moves ahead of time.
+## Gameplay and AI
 
-## AI Approaches
+- Lanes: `0` = left, `1` = middle, `2` = right. Actions: `-1` = LEFT, `0` = STAY, `1` = RIGHT.
+- Each AI decision advances **one logical row**; an action can change position by at most one lane.
+- Each upcoming row has three cells (`empty`, `coin`, `obstacle`). The AI can observe up to five upcoming rows, nearest first.
+- Hitting an obstacle ends the episode. Surviving an empty cell gives **+1**, collecting a coin **+6**, and collision **-100**.
+- Distance counts rows survived. Game speed increases as distance grows, while the Pygame renderer smoothly animates the step-based environment.
+- **ReactiveAgent** (`agents/reactive.py`): avoids immediate obstacles, collects reachable coins and otherwise prefers to stay.
+- **LookaheadAgent** (`agents/lookahead.py`): recursively evaluates possible lane choices over a configurable depth using the visible rows and accumulated rewards. It executes only the best **first action**, then replans next step. Search depth never reveals hidden future rows.
+- Q-learning was considered as an optional extension but is **not implemented**.
 
-**1. Reactive Agent (Baseline)**
+## Project structure
 
-Makes decisions based on nearby obstacles and coins without planning far ahead.
+```text
+Subway-Surfers-AI/
+├── agents/
+│   ├── reactive.py
+│   └── lookahead.py
+├── game/
+│   └── environment.py
+├── visualization/
+│   ├── renderer.py
+│   ├── demo.py
+│   └── assets/              # player, obstacles and coin sprites
+├── experiments/
+│   ├── benchmark.py
+│   ├── registry.py
+│   ├── mocks.py
+│   └── plots.py
+├── tests/
+├── requirements.txt
+└── README.md
+```
 
-**2. Depth-Limited Lookahead Agent**
+## Setup
 
-Examines possible future moves and uses a heuristic evaluation function to choose safer and more rewarding actions.
+Python 3.15 on Windows was used for local testing. `pygame-ce` is the Pygame-compatible distribution in `requirements.txt` (the source code still uses `import pygame`).
 
-**3. Q-Learning (Optional)**
+From the repository root in **PowerShell**:
 
-If time allows after completing the main project, we may explore reinforcement learning to train an agent through experience.
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
 
-## Game Features
+You can run all commands below using `.\.venv\Scripts\python.exe` instead of `python` without activating the environment. If the virtual environment is activated, `python` will use it.
 
-- Three-lane endless runner
-- Obstacles and coins
-- Increasing game speed
-- AI-controlled movement
-- Performance comparison between agents
-- Simple 2D visualization
+## Run the game
 
-## Performance Evaluation
+```powershell
+# Improved agent (four-row lookahead)
+.\.venv\Scripts\python.exe -m visualization.demo --agent lookahead --depth 4 --seed 42
 
-We will compare agents based on:
+# Reactive baseline
+.\.venv\Scripts\python.exe -m visualization.demo --agent reactive --seed 42
 
-- Survival distance
-- Coins collected
-- Decision time
-- Computational effort
+# Browse sample display states without playing a full episode
+.\.venv\Scripts\python.exe -m visualization.demo --samples
+```
 
-## Team Members
+**During gameplay:** `1` reactive / `2` lookahead; `R` restart the current seed; `N` increment the seed; `Space` pause; `↑`/`↓` animation speed; `Esc` quit.
 
-| Member | Roll Number | Responsibility |
+The renderer is separate from game logic: it reads observable states and animates them. The environment and AI can run without opening a game window.
+
+## Run the tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+Tests cover game mechanics and reproducibility, sprite rendering, headless benchmarking, and AI behavior (including a two-step trap, legal actions and not mutating the state). The complete suite passed in the team's Windows environment before submission.
+
+## Run benchmark experiments
+
+```powershell
+.\.venv\Scripts\python.exe -m experiments.benchmark --episodes 10 --seed-start 0 --depths 1 2 3 4 5 --max-steps 1000 --out results/preliminary
+```
+
+This runs the reactive baseline and lookahead depths 1–5 on seeds **0–9**, with a maximum of **1,000 decisions per episode**. The output directory contains:
+
+- `runs.csv` — each run's distance, coins, runtime and search effort.
+- `summary.csv` and `summary.md` — aggregated results, including collision rates.
+- `failures.json` and `failure_cases.md` — recorded crash cases.
+- `metadata.json` — seeds, parameters, environment and module source.
+- `plots/` — graphs for distance, coins and search cost.
+
+**Check that the benchmark prints `Source: real modules`.** The experiment registry can fall back to mock classes if a real component is missing; mock results are only for pipeline testing and are not final AI results.
+
+### Interpretation of results
+
+A preliminary 10-seed experiment using real modules found that the depth-4 and depth-5 agents both reached the **1,000-step cutoff** on all 10 seeds. This means those episodes were **capped**, not that the agent can survive indefinitely. Greater depth generally costs more computation. The full analysis belongs in the separate technical report.
+
+For more details, see [`visualization/README.md`](visualization/README.md) and [`experiments/README.md`](experiments/README.md).
+
+## Team contributions
+
+| Member | CMS ID | Main responsibility |
 |---|---|---|
-| Muhammad Karrar Haider | 574866 | AI Algorithms and Integration |
-| Asfandyar Kamran | 556160 | Game Environment and Mechanics |
-| Muhammad Hassan | 544023 | Visualization, Testing and Experiments |
+| Muhammad Karrar Haider | 574866 | Reactive and lookahead AI agents; integration |
+| Asfandyar Kamran | 556160 | Headless game environment and mechanics |
+| Muhammad Hassan | 544023 | Pygame visualization, tests and benchmarking |
 
-All members will collaborate and understand the complete implementation.
+All members participated in integration, testing, and preparing the demonstration.
 
-## Technologies
+## AI assistance disclosure
 
-- Python
-- Pygame (planned)
-- Git and GitHub
-
-## Project Status
-
-**Phase 0 — Repository setup and planning**
-
-Implementation has not started yet.
-
-## Academic Information
-
-This project is developed for the CS272 Artificial Intelligence course at NUST, Fall 2026.
+AI assistants were used to help explain algorithms, draft and revise code and documentation, troubleshoot integration, and plan tests. Team members reviewed and executed the project and are responsible for understanding and presenting the implementation.
